@@ -1,0 +1,136 @@
+
+{
+  "entities": {
+    "User": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "User",
+      "type": "object",
+      "description": "Represents a user of the Codeforces Guru application.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the user entity."
+        },
+        "username": {
+          "type": "string",
+          "description": "The user's username on the Codeforces platform."
+        },
+        "email": {
+          "type": "string",
+          "description": "The user's email address.",
+          "format": "email"
+        },
+        "codeforcesHandle": {
+          "type": "string",
+          "description": "The user's Codeforces handle, used for fetching data from the Codeforces API."
+        },
+        "collegeName": {
+            "type": "string",
+            "description": "The user's college name."
+        }
+      },
+      "required": [
+        "id",
+        "email",
+        "codeforcesHandle"
+      ]
+    },
+    "LeaderboardEntry": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "title": "Leaderboard Entry",
+        "type": "object",
+        "description": "Publicly accessible user data for the leaderboard.",
+        "properties": {
+            "handle": {
+                "type": "string",
+                "description": "User's Codeforces handle."
+            },
+            "rating": {
+                "type": "number",
+                "description": "User's current Codeforces rating."
+            },
+            "collegeName": {
+                "type": "string",
+                "description": "User's college name for filtering."
+            },
+            "avatar": {
+                "type": "string",
+                "description": "URL to the user's avatar image."
+            }
+        },
+        "required": ["handle", "rating", "collegeName", "avatar"]
+    },
+    "Teacher": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "Teacher",
+      "type": "object",
+      "description": "Represents a teacher user in the application.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the teacher."
+        },
+        "email": {
+          "type": "string",
+          "description": "The teacher's email address.",
+          "format": "email"
+        },
+        "name": {
+          "type": "string",
+          "description": "The teacher's full name."
+        },
+        "collegeName": {
+          "type": "string",
+          "description": "The college the teacher is affiliated with."
+        }
+      },
+      "required": ["id", "email", "name", "collegeName"]
+    }
+  },
+  "auth": {
+    "providers": [
+      "password",
+      "google.com"
+    ]
+  },
+  "firestore": {
+    "structure": [
+      {
+        "path": "/users/{userId}",
+        "definition": {
+          "entityName": "User",
+          "schema": {
+            "$ref": "#/backend/entities/User"
+          },
+          "description": "Stores user profiles. Each user document is uniquely identified by userId.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The unique identifier for the user."
+            }
+          ]
+        }
+      },
+      {
+          "path": "/leaderboard/{userId}",
+          "definition": {
+              "entityName": "LeaderboardEntry",
+              "schema": {
+                  "$ref": "#/backend/entities/LeaderboardEntry"
+              },
+              "description": "Stores public data for the leaderboard. Document ID is the user's UID."
+          }
+      },
+      {
+        "path": "/teachers/{teacherId}",
+        "definition": {
+          "entityName": "Teacher",
+          "schema": {
+            "$ref": "#/backend/entities/Teacher"
+          },
+          "description": "Stores teacher profiles. Each document is uniquely identified by the teacher's UID."
+        }
+      }
+    ]
+  }
+}

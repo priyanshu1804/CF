@@ -1,0 +1,213 @@
+/**
+ * @file Firestore Security Rules
+ * @description This ruleset enforces a strict user-ownership model for all data,
+ *              with administrative overrides via a separate /roles_admin collection.
+ *
+ * Data Structure:
+ * - All data is nested under /users/{userId}, ensuring that only the authenticated
+ *   user can access their own data.
+ * - UserProfiles, TopicProficiencies, LearningPaths, LearningTasks, and ContestReadiness
+ *   are all subcollections of /users/{userId}, further reinforcing the ownership model.
+ * - The /roles_admin/{userId} collection is used to grant administrative privileges.
+ *   If a document exists for a user in this collection, they are considered an admin.
+ *
+ * Key Security Decisions:
+ * - User listing is strictly forbidden for the /users collection.
+ * - The /leaderboard collection is world-readable for authenticated users.
+ * - Read-only collections are not applicable in this data model.
+ * - Default security posture for ambiguous relationships is strict owner-only access.
+ *
+ * Authorization Strategy:
+ * - Ownership is determined by matching the authenticated user's UID to the {userId}
+ *   parameter in the Firestore path.
+ * - Administrative privileges are granted based on the existence of a document in
+ *   the /roles_admin/{userId} collection.
+ */
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    /**
+     * @description Checks if the current user is signed in.
+     * @return {boolean} True if the user is signed in, false otherwise.
+     */
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    /**
+     * @description Checks if the current user is the owner of the resource.
+     * @param {string} userId - The user ID to compare against the authenticated user's UID.
+     * @return {boolean} True if the user is the owner, false otherwise.
+     */
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+        /**
+         * @description Checks if the current user is the owner of the resource and the resource exists.
+         * @param {string} userId - The user ID to compare against the authenticated user's UID.
+         * @return {boolean} True if the user is the owner and the resource exists, false otherwise.
+         */
+        function isExistingOwner(userId) {
+          return isOwner(userId) && resource != null;
+        }
+
+    /**
+     * @description Checks if the current user is an admin.
+     * @return {boolean} True if the user is an admin, false otherwise.
+     */
+    function isAdmin() {
+      return exists(/databases/$(database)/documents/roles_admin/$(request.auth.uid));
+    }
+    
+    /**
+     * @description Checks if the requester is a teacher at the same college as the student.
+     * @param {string} studentId The UID of the student being accessed.
+     * @return {boolean} True if the teacher and student are from the same college.
+     */
+    function isTeacherAtSameCollege(studentId) {
+      let teacherCollege = get(/databases/$(database)/documents/teachers/$(request.auth.uid)).data.collegeName;
+      let studentCollege = get(/databases/$(database)/documents/users/$(studentId)).data.collegeName;
+      return teacherCollege != null && teacherCollege == studentCollege;
+    }
+
+    /**
+     * @description Defines rules for the /users/{userId} collection.
+     * @path /users/{userId}
+     * @principle Enforces strict ownership. No public access.
+     */
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isTeacherAtSameCollege(userId);
+      allow list: if false; // IMPORTANT: Prevents listing of all users
+      allow create: if isOwner(userId);
+      allow update: if isOwner(userId);
+      allow delete: if isOwner(userId);
+    }
+    
+    /**
+     * @description Defines rules for the /leaderboard/{userId} collection.
+     * @path /leaderboard/{userId}
+     * @principle Publicly readable data for leaderboards. Write access is owner-only.
+     */
+    match /leaderboard/{userId} {
+      allow get: if isSignedIn();
+      allow list: if isSignedIn();
+      allow create, update: if isOwner(userId);
+      allow delete: if false;
+    }
+    
+    match /teachers/{teacherId} {
+      allow get: if isOwner(teacherId);
+      allow create: if isOwner(teacherId);
+      allow update: if isOwner(teacherId);
+      allow delete: if isOwner(teacherId);
+      allow list: if false; // Don't allow listing of teachers
+    }
+
+
+    /**
+     * @description Defines rules for the /users/{userId}/userProfiles/{userProfileId} collection.
+     * @path /users/{userId}/userProfiles/{userProfileId}
+     * @allow (create) User 'user_abc' can create their profile if authenticated as 'user_abc'.
+     * @allow (get) User 'user_abc' can read their profile if authenticated as 'user_abc'.
+     * @deny (create) User 'user_xyz' cannot create a profile for 'user_abc'.
+     * @deny (update) User 'user_xyz' cannot update the profile for 'user_abc'.
+     * @principle Enforces document ownership for writes, restricts access to a user's own data tree.
+     */
+    match /users/{userId}/userProfiles/{userProfileId} {
+      allow get: if isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && request.resource.data.userId == userId;
+      allow update: if isExistingOwner(userId) && request.resource.data.userId == resource.data.userId;
+      allow delete: if isExistingOwner(userId);
+    }
+
+    /**
+     * @description Defines rules for the /users/{userId}/userProfiles/{userProfileId}/topicProficiencies/{topicProficiencyId} collection.
+     * @path /users/{userId}/userProfiles/{userProfileId}/topicProficiencies/{topicProficiencyId}
+     * @allow (create) User 'user_abc' can create their topic proficiency if authenticated as 'user_abc'.
+     * @allow (get) User 'user_abc' can read their topic proficiency if authenticated as 'user_abc'.
+     * @deny (create) User 'user_xyz' cannot create a topic proficiency for 'user_abc'.
+     * @deny (update) User 'user_xyz' cannot update the topic proficiency for 'user_abc'.
+     * @principle Enforces document ownership for writes, restricts access to a user's own data tree.
+     */
+    match /users/{userId}/userProfiles/{userProfileId}/topicProficiencies/{topicProficiencyId} {
+      allow get: if isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && request.resource.data.userProfileId == userProfileId;
+      allow update: if isExistingOwner(userId) && request.resource.data.userProfileId == resource.data.userProfileId;
+      allow delete: if isExistingOwner(userId);
+    }
+
+    /**
+     * @description Defines rules for the /users/{userId}/learningPaths/{learningPathId} collection.
+     * @path /users/{userId}/learningPaths/{learningPathId}
+     * @allow (create) User 'user_abc' can create their learning path if authenticated as 'user_abc'.
+     * @allow (get) User 'user_abc' can read their learning path if authenticated as 'user_abc'.
+     * @deny (create) User 'user_xyz' cannot create a learning path for 'user_abc'.
+     * @deny (update) User 'user_xyz' cannot update the learning path for 'user_abc'.
+     * @principle Enforces document ownership for writes, restricts access to a user's own data tree.
+     */
+    match /users/{userId}/learningPaths/{learningPathId} {
+      allow get: if isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && request.resource.data.userId == userId;
+      allow update: if isExistingOwner(userId) && request.resource.data.userId == resource.data.userId;
+      allow delete: if isExistingOwner(userId);
+    }
+
+    /**
+     * @description Defines rules for the /users/{userId}/learningPaths/{learningPathId}/learningTasks/{learningTaskId} collection.
+     * @path /users/{userId}/learningPaths/{learningPathId}/learningTasks/{learningTaskId}
+     * @allow (create) User 'user_abc' can create their learning task if authenticated as 'user_abc'.
+     * @allow (get) User 'user_abc' can read their learning task if authenticated as 'user_abc'.
+     * @deny (create) User 'user_xyz' cannot create a learning task for 'user_abc'.
+     * @deny (update) User 'user_xyz' cannot update the learning task for 'user_abc'.
+     * @principle Enforces document ownership for writes, restricts access to a user's own data tree.
+     */
+    match /users/{userId}/learningPaths/{learningPathId}/learningTasks/{learningTaskId} {
+      allow get: if isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && request.resource.data.learningPathId == learningPathId;
+      allow update: if isExistingOwner(userId) && request.resource.data.learningPathId == resource.data.learningPathId;
+      allow delete: if isExistingOwner(userId);
+    }
+
+    /**
+     * @description Defines rules for the /users/{userId}/userProfiles/{userProfileId}/contestReadiness/{contestReadinessId} collection.
+     * @path /users/{userId}/userProfiles/{userProfileId}/contestReadiness/{contestReadinessId}
+     * @allow (create) User 'user_abc' can create their contest readiness if authenticated as 'user_abc'.
+     * @allow (get) User 'user_abc' can read their contest readiness if authenticated as 'user_abc'.
+     * @deny (create) User 'user_xyz' cannot create a contest readiness for 'user_abc'.
+     * @deny (update) User 'user_xyz' cannot update the contest readiness for 'user_abc'.
+     * @principle Enforces document ownership for writes, restricts access to a user's own data tree.
+     */
+    match /users/{userId}/userProfiles/{userProfileId}/contestReadiness/{contestReadinessId} {
+      allow get: if isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && request.resource.data.userProfileId == userProfileId;
+      allow update: if isExistingOwner(userId) && request.resource.data.userProfileId == resource.data.userProfileId;
+      allow delete: if isExistingOwner(userId);
+    }
+
+        /**
+         * @description Defines rules for the /roles_admin/{userId} collection.
+         * @path /roles_admin/{userId}
+         * @allow (create) Only admins can create other admins.
+         * @allow (get) Any admin can read the admin list.
+         * @deny (create) Non admins can not create other admins.
+         * @deny (update) Non admins can not update the admin list.
+         * @principle Enforces admin-only access for creating and updating admin roles.
+         */
+        match /roles_admin/{userId} {
+          allow get: if isAdmin();
+          allow list: if false;
+          allow create: if isAdmin();
+          allow update: if false;
+          allow delete: if isAdmin();
+        }
+  }
+}
+
+    
